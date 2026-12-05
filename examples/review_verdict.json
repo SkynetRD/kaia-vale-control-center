@@ -1,0 +1,18 @@
+{
+  "visual_coverage": {
+    "ropa": {
+      "color": {
+        "estado": "PASS"
+      }
+    },
+    "escena": {
+      "fondo": {
+        "estado": "FAIL",
+        "evidencia": "Backdrop differs from the storyboard."
+      }
+    }
+  },
+  "technical_validation": {
+    "estado": "PASS"
+  }
+}

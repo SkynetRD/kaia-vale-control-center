@@ -29,6 +29,8 @@ ELVIN_DECISION_REQUIRED decidible cuando capabilities.elvin_decision_actionable 
 import base64, hashlib, hmac, html, inspect, io, json, re, time, uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from kaia_review import as_dict, qc_status
+
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -398,9 +400,6 @@ def actionable_verdicts():
     caps = gh_json("protocol/capabilities.json", {})
     caps = caps if isinstance(caps, dict) else {}
     return {"READY_FOR_ELVIN_REVIEW"} | ({"ELVIN_DECISION_REQUIRED"} if caps.get("elvin_decision_actionable") is True else set())
-
-def as_dict(x):
-    return x if isinstance(x, dict) else {}
 
 def as_list(x):
     return x if isinstance(x, list) else []
@@ -1155,76 +1154,6 @@ def normalize_findings(vd):
         txt = (f.get("titulo") or f.get("descripcion") or f.get("categoria") or json.dumps(f, ensure_ascii=False)) if isinstance(f, dict) else str(f)
         if txt.strip():
             out.append(txt.strip())
-    return out
-
-def _is_fail(estado):
-    e = str(estado or "").strip().upper()
-    return e.startswith("FAIL") or e.startswith("FALLA")
-
-# Supervisor visual_coverage groups (Spanish keys, current bus) -> inspector rows.
-# Each row: (label, [(group, subkey|None = whole group, exclude subkeys)]).
-QC_ROWS = (
-    ("Identity", [("identidad", None, ())]),
-    ("Anatomy", [("anatomia", None, ("manos_dedos",)), ("continuidad_corporal", None, ())]),
-    ("Skin", [("piel", None, ())]),
-    ("Hands", [("anatomia", "manos_dedos", ())]),
-    ("Clothing", [("ropa", None, ())]),
-    ("Scene", [("escena", None, ())]),
-)
-QC_NOT_EVALUATED = {"NOT_VISIBLE", "NOT_APPLICABLE", "NO_VISIBLE", "NO_APLICA", ""}
-
-def _qc_from_coverage(cov):
-    """{label: (True|False|None, detail|None)} from visual_coverage; {} if absent."""
-    out = {}
-    for label, sources in QC_ROWS:
-        items = []
-        for group, sub, exclude in sources:
-            g = cov.get(group)
-            if not isinstance(g, dict):
-                continue
-            if sub:
-                if isinstance(g.get(sub), dict):
-                    items.append((sub, g[sub]))
-            else:
-                items += [(k, v) for k, v in g.items() if k not in exclude and isinstance(v, dict)]
-        evaluated = [(k, v) for k, v in items if str(v.get("estado", "")).upper() not in QC_NOT_EVALUATED]
-        if not evaluated:
-            out[label] = (None, None)
-            continue
-        fails = [(k, v) for k, v in evaluated if _is_fail(v.get("estado"))]
-        detail = "; ".join(f"{k.replace('_', ' ')}: {str(v.get('evidencia') or '').strip()}" for k, v in fails) or None
-        out[label] = (not fails, detail)
-    return out
-
-def qc_status(vd):
-    """{cat: (True ok | False fail | None sin veredicto, detalle|None)}.
-    Current verdicts: visual_coverage with Spanish groups (identidad, anatomia, piel, ropa,
-    escena, continuidad_corporal). Legacy verdicts: English keys / *_review dicts."""
-    cov = as_dict(vd.get("visual_coverage"))
-    if any(k in cov for k in ("identidad", "anatomia", "piel", "ropa", "escena")):
-        out = _qc_from_coverage(cov)
-        tv = as_dict(vd.get("technical_validation"))
-        if tv.get("estado"):
-            d = as_dict(tv.get("detalle")).get("resumen") if isinstance(tv.get("detalle"), dict) else tv.get("detalle")
-            out["Technical"] = (not _is_fail(tv.get("estado")), str(d).strip() if _is_fail(tv.get("estado")) and d else None)
-        return out
-    anatomy = vd.get("anatomy_review")
-    rich = {"identity": vd.get("identity_review"), "anatomy": anatomy, "skin": vd.get("skin_review")}
-    out = {}
-    for cat in ("identity", "anatomy", "skin", "hands"):
-        cv, rv = cov.get(cat), rich.get(cat)
-        # Only a real pass/fail field counts as a verdict; free-text reviews are not a ✓.
-        has_data = isinstance(cv, dict) or (isinstance(rv, dict) and rv.get("estado") not in (None, ""))
-        fail = False
-        if isinstance(cv, dict):
-            fail = any(isinstance(x, dict) and _is_fail(x.get("estado")) for x in cv.values())
-        if isinstance(rv, dict) and _is_fail(rv.get("estado")):
-            fail = True
-        detail = None
-        if cat == "hands" and isinstance(anatomy, dict):
-            m = anatomy.get("manos")
-            detail = str(m).strip() if m not in (None, "") else None
-        out[cat] = (None if not has_data else (not fail), detail)
     return out
 
 def render_notice():
